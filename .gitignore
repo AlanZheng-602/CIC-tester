@@ -1,0 +1,33 @@
+# Python and local editors
+__pycache__/
+*.py[cod]
+.venv/
+.vscode/
+.idea/
+.env
+Thumbs.db
+*.bak
+*.log
+
+# Keil and IAR per-user state and build products
+/MDK-ARM/Objects/
+/MDK-ARM/Listings/
+/MDK-ARM/*.lst
+*.uvguix.*
+*.uvoptx
+/EWARM/Debug/
+/EWARM/Release/
+/EWARM/settings/
+/EWARM/CIC/
+
+# CMSIS extras unused by both project files
+/Drivers/CMSIS/docs/
+/Drivers/CMSIS/DSP/
+/Drivers/CMSIS/NN/
+/Drivers/CMSIS/RTOS*/
+
+# Local measurements
+/noise_comparison.png
+CIC[0-9][0-9][0-9][0-9].[bB][iI][nN]
+summary.json
+/CIC 数据/
