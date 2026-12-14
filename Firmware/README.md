@@ -1,4 +1,4 @@
-# CIC 测试仪固件说明（V0.1）
+# CIC 测试仪固件说明（V1.0）
 
 本工程基于 CubeMX 生成的 STM32G474CBT6 工程（IAR EWARM + Keil MDK），新增 CIC 测量核心代码。
 
@@ -15,7 +15,7 @@
 - 3 按键 / 4 LED
 - SPI2 microSD + FatFS，按 trial 写 `/CIC/CICxxxx.BIN`
 - 参数 Flash 保存（0x0800F000，CRC16）。Keil 和 IAR 将程序区限制为前 60 KiB。新记录无效时尝试读取旧地址 0x0801F800，保存只写新页。写入前检查 64 字节是否全部擦空。
-- USART1（PA10 RX、PB6 TX）460800 8N1，支持 Windows 上位机的参数控制、测试进度和 BIN 回传。见 [上位机说明](Host/README.md)。
+- USART1（PA10 RX、PB6 TX）460800 8N1，支持 Windows 上位机的参数控制、测试进度和 BIN 回传。见 [上位机说明](../Host/README.md)。
 - OLED 主页/菜单/参数列表/参数编辑/运行/结果/错误页
 - 主页长按 BTN3 进入菜单；菜单里可启动、参数设置、保存参数
 
@@ -44,7 +44,7 @@
 1. 用 IAR 打开 `EWARM/Project.eww`，或用 Keil 打开 `MDK-ARM/CIC.uvprojx`；确认 `app.c / bsp.c / oled.c` 已在 Core 组中。
 2. 编译下载。
 3. 上电后 OLED 显示 `CIC TESTER`；短按 BTN3 启动，长按 BTN3 进入菜单；运行中按 BTN3 停止。
-4. 双击 `Host/Start_CIC.bat` 并连接 CH340 对应的 COM 口。通过串口终端也可发送 `START`、`STOP`、`GET`、`SET IMAX=300`、`SET TP=500`、`SET AREA=0.09`（AREA 单位 mm²）、`SAVE`，每条命令用换行结束。
+4. 双击 `../Host/Start_CIC.bat` 并连接 CH340 对应的 COM 口。通过串口终端也可发送 `START`、`STOP`、`GET`、`SET IMAX=300`、`SET TP=500`、`SET AREA=0.09`（AREA 单位 mm²）、`SAVE`，每条命令用换行结束。
 
 ## 已知限制
 

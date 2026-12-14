@@ -2,13 +2,13 @@
 
 ## 启动
 
-1. 首次联机前确认仪器已刷入配套固件。如需自行编译，请用 Keil 打开 `MDK-ARM/CIC.uvprojx`，编译下载或使用生成的 `MDK-ARM/Objects/CIC.hex`。详见[固件说明](../FIRMWARE_README.md)。
+1. 首次联机前确认仪器已刷入配套固件。如需自行编译，请用 Keil 打开 `Firmware/MDK-ARM/CIC.uvprojx`，编译下载或使用生成的 `Firmware/MDK-ARM/Objects/CIC.hex`。详见[固件说明](../Firmware/README.md)。
 2. 为仪器插入 microSD 卡并上电，连接隔离 CH340 USB-UART。驱动正常时，Windows 设备管理器的「端口 (COM 和 LPT)」下会出现相应 COM 口。USART1 为 `460800 8N1`，仪器端 `PA10` 接收、`PB6` 发送。升级固件后，重新启动本目录的上位机。
 3. 双击 `Host/Start_CIC.bat`，选择对应的 COM 口并点击「连接」。需要 Python 3.10 或更新版本和 Tk。若缺少依赖，在 `Host` 文件夹中执行 `py -3 -m pip install -r requirements.txt`，没有 `py` 时用 `python -m pip`。
 
 只做离线分析可跳过前两步。绘图模块 `plot_cic.py` 已包含在 `Host` 内。启动后进入「波形分析」→「打开 BIN…」。
 
-首次联机请先阅读[快速上手和样机注意事项](../README.md)。仪器空闲时从「仪器校准」菜单进入校准。需要同时校准两项时，先做电压零点，再做电流拟合。
+首次联机请先阅读[快速上手](../README.md)。仪器空闲时从「仪器校准」菜单进入校准。需要同时校准两项时，先做电压零点，再做电流拟合。
 
 ## 电流校准
 

@@ -10,21 +10,21 @@ Thumbs.db
 *.log
 
 # Keil and IAR per-user state and build products
-/MDK-ARM/Objects/
-/MDK-ARM/Listings/
-/MDK-ARM/*.lst
+/Firmware/MDK-ARM/Objects/
+/Firmware/MDK-ARM/Listings/
+/Firmware/MDK-ARM/*.lst
 *.uvguix.*
 *.uvoptx
-/EWARM/Debug/
-/EWARM/Release/
-/EWARM/settings/
-/EWARM/CIC/
+/Firmware/EWARM/Debug/
+/Firmware/EWARM/Release/
+/Firmware/EWARM/settings/
+/Firmware/EWARM/CIC/
 
 # CMSIS extras unused by both project files
-/Drivers/CMSIS/docs/
-/Drivers/CMSIS/DSP/
-/Drivers/CMSIS/NN/
-/Drivers/CMSIS/RTOS*/
+/Firmware/Drivers/CMSIS/docs/
+/Firmware/Drivers/CMSIS/DSP/
+/Firmware/Drivers/CMSIS/NN/
+/Firmware/Drivers/CMSIS/RTOS*/
 
 # Local measurements
 /noise_comparison.png
