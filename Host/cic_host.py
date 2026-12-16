@@ -33,6 +33,7 @@ CHOICES = {"MODE": ("自动搜索", "手动单点"), "POL": ("正常", "反相")
 ERRORS = {"BUSY": "仪器正在测试", "OLED_EDIT": "请先退出仪器的 OLED 参数编辑页",
           "CMD": "固件不支持此命令，请更新 CIC-v2 固件。", "CAL_OFF": "校准已超时或仪器已重启，请重新进入。",
           "CAL_RANGE": "仪器拒绝了校准值，请核对两路读数。",
+          "FIT_ADC": "ADC 采样失败，仪器已退出校准并回零。",
           "PARAM": "仪器拒绝了参数，请检查范围", "FLASH": "仪器 Flash 写入失败",
           "FILE": "SD 卡或指定文件无法读取", "FILE_IO": "SD 文件读取失败"}
 
@@ -49,6 +50,30 @@ def device_error(code):
         if error.isdecimal():
             return f'仪器 Flash {name} · {stage} · HAL 0x{int(error):08X} · {label} {detail}'
     return ERRORS.get(code, f'仪器返回错误 · {code}')
+
+
+def adc_settings(texts):
+    try:
+        resistance, full, zero, gain = map(float, texts)
+    except ValueError:
+        raise ValueError('请填写负载阻值 (Ω)、满量程、零输入电压和增益。') from None
+    if not (0 < resistance < float('inf') and 0 < zero < full < float('inf') and 1 <= gain < float('inf')):
+        raise ValueError('阻值须为正，零输入电压应在满量程内，增益须 ≥ 1。')
+    return resistance, full, zero, gain
+
+
+def adc_reading(sample, settings):
+    pol, count, total, low, high = sample
+    resistance, full, zero, gain = settings
+    mv = (total / count / 4096 * full - zero) / gain * (-1 if pol else 1)
+    ripple = (high - low) / 4096 * full / gain
+    ua = mv / resistance * 1000
+    reason = ''
+    if low <= 1 or high >= 4094:
+        reason = 'ADC 贴轨'
+    elif not -999.9999 <= ua <= 999.9999:
+        reason = '换算电流超限'
+    return mv, ua, ripple, reason
 
 
 def current_value(text):
@@ -262,6 +287,24 @@ class CicApp:
                   style="Muted.TLabel").pack(anchor="w", pady=(3, 5))
         self.dc_stored = ttk.Label(panel, style='Muted.TLabel')
         self.dc_stored.pack(anchor='w')
+        self.use_adc = tk.BooleanVar(value=False)
+        self.adc_noisy = set()
+        self.adc_inputs = [tk.StringVar(value=x) for x in ('', '3300', '1650', '1')]
+        controls = ttk.Frame(right)
+        controls.pack(fill='x')
+        self.adc_toggle = ttk.Checkbutton(controls, text='ADC 自动测压', variable=self.use_adc,
+                                          command=self.select_dc_source)
+        self.adc_toggle.grid(row=0, column=0, columnspan=2, sticky='w')
+        self.adc_widgets = []
+        for var, label, (row, col) in zip(self.adc_inputs, ('负载 Ω', '满量程 mV', '零输入 mV', '仪放增益'),
+                                          ((0, 2), (1, 0), (1, 2), (1, 4))):
+            ttk.Label(controls, text=label).grid(row=row, column=col, padx=3)
+            entry = ttk.Entry(controls, textvariable=var, width=8, state='disabled')
+            entry.grid(row=row, column=col+1, pady=2)
+            self.adc_widgets.append(entry)
+            var.trace_add('write', self.reset_adc_points)
+        self.adc_note = ttk.Label(right, wraplength=450, foreground='#155d79')
+        self.adc_note.pack(anchor='w', pady=3)
         table = ttk.Frame(panel)
         table.pack(fill='x', pady=4)
         style = ttk.Style(win)
@@ -270,21 +313,31 @@ class CicApp:
         style.map('Active.Point.TButton', background=[('active', '#1b7294')])
         self.dc_buttons = []
         self.dc_values, self.dc_errors = [], []
-        for col, title in enumerate(('原始输出', '实测值 (µA)', '残差 (µA)', '补偿复测')):
+        self.dc_entries, self.adc_currents, self.adc_volts = [], [], []
+        for col, title in enumerate(('原始输出', '电压 (mV)', '实测值 (µA)', '残差 (µA)', '补偿复测')):
             table.columnconfigure(col, weight=1)
-            ttk.Label(table, text=title, anchor='center').grid(row=0, column=col, pady=4)
+            heading = ttk.Label(table, text=title, anchor='center')
+            heading.grid(row=0, column=col, pady=4)
+            if col == 1:
+                self.adc_heading = heading
         for i, ua in enumerate(POINTS, 1):
-            for col, mode in ((0, 'RAW'), (3, 'CHECK')):
+            for col, mode in ((0, 'RAW'), (4, 'CHECK')):
                 label = f'{ua:+d} µA' if ua else '0 µA'
                 button = ttk.Button(table, text=label, style='Point.TButton', command=lambda m=mode, x=ua: self.set_dc(m, x))
                 button.grid(row=i, column=col, padx=4, pady=1, sticky='ew')
                 self.dc_buttons.append(button)
             value = tk.StringVar()
-            ttk.Entry(table, textvariable=value, justify='right', width=12, font=('Consolas', 11)).grid(row=i, column=1, padx=6)
+            voltage = ttk.Label(table, width=10, anchor='e')
+            voltage.grid(row=i, column=1)
+            self.adc_volts.append(voltage)
+            self.adc_currents.append(tk.StringVar())
+            entry = ttk.Entry(table, textvariable=value, justify='right', width=11, font=('Consolas', 11))
+            entry.grid(row=i, column=2, padx=4)
+            self.dc_entries.append(entry)
             self.dc_values.append(value)
             value.trace_add('write', self.preview_fit)
             error = ttk.Label(table, width=10, anchor='center')
-            error.grid(row=i, column=2)
+            error.grid(row=i, column=3)
             self.dc_errors.append(error)
         modes = ttk.Frame(panel)
         modes.pack(fill='x', pady=4)
@@ -298,7 +351,7 @@ class CicApp:
         self.fit_note.pack(anchor='w', pady=(0, 10))
         row = ttk.Frame(panel)
         row.pack(fill='x')
-        self.dc_zero = ttk.Button(row, text="回零", command=lambda: self.set_dc('CHECK', 0))
+        self.dc_zero = ttk.Button(row, text="回零", command=lambda: self.set_dc('ZERO', 0))
         self.dc_zero.pack(side="left")
         self.dc_save = ttk.Button(row, text='保存拟合', style='Primary.TButton', command=self.save_fit)
         self.dc_save.pack(side='left', padx=6)
@@ -306,8 +359,49 @@ class CicApp:
         self.dc_reset.pack(side='left')
         ttk.Button(row, text="回零并退出", command=self.cancel_cal).pack(side="right")
         win.update_idletasks()
-        win.minsize(panel.winfo_reqwidth() + 465, panel.winfo_reqheight() + 6)
+        win.minsize(panel.winfo_reqwidth() + 485, panel.winfo_reqheight() + 6)
+        self.select_dc_source()
         self.center_cal(win)
+
+    def select_dc_source(self):
+        auto = self.use_adc.get()
+        for widget in self.adc_widgets:
+            widget.configure(state='normal' if auto else 'disabled')
+        for label in (self.adc_heading, *self.adc_volts):
+            label.grid() if auto else label.grid_remove()
+        for i, entry in enumerate(self.dc_entries):
+            entry.configure(textvariable=(self.adc_currents if auto else self.dc_values)[i],
+                            state='readonly' if auto else 'normal')
+        self.adc_note.configure(text='WE 与 CE 接电阻，RE 接 CE。' if auto else '', foreground='#155d79')
+        self.preview_fit()
+
+    def reset_adc_points(self, *_):
+        self.adc_noisy.clear()
+        for label, current in zip(self.adc_volts, self.adc_currents):
+            label.configure(text='')
+            current.set('')
+        self.adc_note.configure(text='换算参数已修改，请重新采点。')
+        self.preview_fit()
+
+    def record_adc(self, current, check, sample):
+        settings = adc_settings(v.get() for v in self.adc_inputs)
+        mv, ua, ripple, reason = adc_reading(sample, settings)
+        noisy = ripple > 50
+        color = '#ae3417' if reason or noisy else '#155d79'
+        if not check:
+            i = POINTS.index(current)
+            self.adc_noisy.discard(current)
+            if noisy:
+                self.adc_noisy.add(current)
+            self.adc_volts[i].configure(text=f'{mv:+.3f}', foreground=color)
+            self.adc_currents[i].set('' if reason else f'{ua:.4f}')
+        result = f'{reason}，读数无效' if reason else f'{ua:+.3f} µA'
+        mode = '复测' if check else '原始'
+        self.adc_note.configure(text=f'{mode} {current:+d} µA  ·  {mv:+.3f} mV  ·  {ripple:.1f} mVpp  ·  {result}',
+                                foreground=color)
+
+    def dc_readings(self):
+        return [v.get() for v in (self.adc_currents if self.use_adc.get() else self.dc_values)]
 
     def fit_chart(self, parent):
         self.plot_key = None
@@ -364,7 +458,7 @@ class CicApp:
 
     def preview_fit(self, *_):
         self.dc_save.configure(state='disabled')
-        texts = [v.get() for v in self.dc_values]
+        texts = self.dc_readings()
         try:
             gain, bias, residuals = fit_current(texts, self.dc_slope.get())
         except ValueError as exc:
@@ -382,14 +476,23 @@ class CicApp:
         if not 700000 <= gain <= 1300000 or abs(bias) > 30000:
             self.fit_note.configure(text='超出写入范围，要求 k 在 0.7 至 1.3，|b| ≤ 30 µA。')
             return
-        self.fit_note.configure(text='回零后可保存。复测列使用仪器已保存的系数。')
+        if self.use_adc.get() and self.adc_noisy:
+            self.fit_note.configure(text=f'{len(self.adc_noisy)} 个点波动超过 50 mVpp，建议排查振荡后重测。')
+        else:
+            self.fit_note.configure(text='回零后可保存。复测列使用仪器已保存的系数。')
         if self.dc_idle and not self.waiting:
             self.dc_save.configure(state='normal')
 
     def save_fit(self, reset=False):
         if self.waiting or not self.dc_idle:
             return
-        gain, bias = (1000000, 0) if reset else fit_current([v.get() for v in self.dc_values], self.dc_slope.get())[:2]
+        if not reset and self.use_adc.get() and self.adc_noisy:
+            if not messagebox.askyesno('采样波动较大', '存在超过 50 mVpp 的读数，均值可能失真。仍要写入仪器吗？',
+                                       parent=self.cal_window, default='no'):
+                return
+            if self.waiting or not self.cal_window:
+                return
+        gain, bias = (1000000, 0) if reset else fit_current(self.dc_readings(), self.dc_slope.get())[:2]
         self.dc_request('CAL FIT SAVE', gain, bias)
 
     def set_dc(self, mode, current):
@@ -398,9 +501,18 @@ class CicApp:
             return
         if self.waiting or self.cal_cancel:
             return
-        self.dc_request(f'CAL FIT {mode}', current)
+        if self.use_adc.get() and mode != 'ZERO':
+            try:
+                adc_settings(v.get() for v in self.adc_inputs)
+            except ValueError as exc:
+                self.adc_note.configure(text=str(exc), foreground='#ae3417')
+                return
+            mode = 'ADC ' + mode
+        self.dc_request('CAL FIT ' + ('CHECK' if mode == 'ZERO' else mode), current)
 
     def dc_request(self, command, *args):
+        for widget in (self.adc_toggle, *self.adc_widgets):
+            widget.configure(state='disabled')
         for button in (*self.dc_buttons, self.dc_save, self.dc_reset):
             button.configure(state='disabled')
         self.dc_zero.configure(state="disabled")
@@ -789,7 +901,7 @@ class CicApp:
             if dc_lost:
                 self.status.set(self.status.get() + " 请等待 10 秒并确认仪器已回零。")
         elif kind == "DC":
-            command, current, mid, gain, bias, check, base = args
+            command, current, mid, gain, bias, check, base, *sample = args
             self.waiting = None
             self.dc_idle = bool(check and current == 0)
             if command == "CAL FIT BEGIN":
@@ -797,10 +909,11 @@ class CicApp:
             if self.cal_cancel:
                 self.cancel_cal()
                 return
-            if self.dc_pending is not None:
-                pending, self.dc_pending = self.dc_pending, None
-                self.set_dc(*pending)
-                return
+            self.adc_toggle.configure(state='normal')
+            for widget in self.adc_widgets:
+                widget.configure(state='normal' if self.use_adc.get() else 'disabled')
+            if sample:
+                self.record_adc(current, check, sample)
             text = f"{'补偿复测' if check else '原始输出'}   {current} µA   ·   零点 {mid if check else base} 码"
             self.dc_stored.configure(text=f'仪器已存    k = {gain/1e6:.6f}    b = {bias/1000:+.3f} µA    |    电压零点 {base} 码')
             self.dc_label.configure(text=text, foreground="#a44414" if current else "#087665")
@@ -812,6 +925,9 @@ class CicApp:
             self.preview_fit()
             self.dc_zero.configure(state="disabled" if self.dc_idle else "normal")
             self.cal_timer = self.root.after(2000, self.ping_cal)
+            if self.dc_pending is not None:
+                pending, self.dc_pending = self.dc_pending, None
+                self.set_dc(*pending)
         elif kind == "CAL":
             command, dac, ref, mid = args
             self.waiting = None
@@ -857,6 +973,8 @@ class CicApp:
                 return
             if self.phase == "dc" and command != "CAL END":
                 self.cancel_cal()
+                if command.startswith('CAL FIT ADC '):
+                    messagebox.showerror('ADC 校准失败', device_error(code), parent=self.root)
                 return
             if self.cal_window:
                 if command == "CAL SAVE" and (flash_failed or code == "CAL_RANGE"):

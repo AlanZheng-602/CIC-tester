@@ -2,7 +2,7 @@ import unittest
 from queue import Queue
 from unittest.mock import Mock
 
-from cic_host import calibration, device_error, fit_current
+from cic_host import adc_reading, adc_settings, calibration, device_error, fit_current
 from cic_serial import DeviceError, POINTS, ProtocolError, SerialWorker
 
 
@@ -47,6 +47,41 @@ class CalibrationTests(unittest.TestCase):
         values[6] = ''
         with self.assertRaises(ValueError):
             fit_current(values, True)
+
+    def test_adc_fit(self):
+        settings = adc_settings(['3890', '3300', '1644', '1'])
+        readings = []
+        for x in POINTS:
+            expected = x * .9 - 1.8
+            code = (1644 + expected * 3.89) * 4096 / 3300
+            sample = (0, 6144, round(code * 6144), int(code)-1, int(code)+2)
+            mv, ua, ripple, reason = adc_reading(sample, settings)
+            self.assertFalse(reason)
+            self.assertAlmostEqual(ua, expected, places=4)
+            self.assertAlmostEqual(mv, expected * 3.89, places=3)
+            readings.append(f'{ua:.4f}')
+        self.assertEqual(fit_current(readings, True)[:2], (900000, -1800))
+        self.assertEqual(fit_current(readings, False)[:2], (1000000, -1800))
+
+    def test_adc_settings_and_clipping(self):
+        for r in ('', '0', '-1', 'NaN', 'inf'):
+            with self.assertRaises(ValueError):
+                adc_settings([r, '3300', '1650', '1'])
+        settings = adc_settings(['2000', '3200', '1600', '2'])
+        self.assertEqual(adc_reading((1, 6144, 2560*6144, 2558, 2562), settings)[:2], (-200, -100))
+        self.assertTrue(adc_reading((0, 6144, 2048*6144, 0, 4095), settings)[3])
+
+    def test_adc_protocol(self):
+        for check, mode in enumerate(('RAW', 'CHECK')):
+            command = 'CAL FIT ADC ' + mode
+            fields = (50, 2048, 1000000, 0, check, 2048, 0, 6144, 2300*6144, 2298, 2302)
+            self.worker.buffer.extend(('FITADC ' + ' '.join(map(str, fields)) + '\r\n').encode())
+            self.worker._request(command, (50,))
+            self.worker.connection.write.assert_called_with(f'{command} 50\n'.encode())
+            self.assertEqual(self.worker.events.get_nowait(), ('DC', command, *fields))
+        self.worker.buffer.extend(b'FITADC 50 2048 1000000 0 0 2048 0 6144 0 2298 2302\r\n')
+        with self.assertRaises(ProtocolError):
+            self.worker._request('CAL FIT ADC RAW', (50,))
 
     def test_dc(self):
         for check, mode in enumerate(('RAW', 'CHECK')):

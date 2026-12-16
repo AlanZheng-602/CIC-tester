@@ -1308,7 +1308,36 @@ static void dc_reply(void)
     uart_fields("FIT", fields, 6);
 }
 
-static void dc_set(int16_t ua, bool verify)
+static void dc_sample(void)
+{
+    uint32_t start, i, sum = 0;
+    uint16_t low = 4095, high = 0;
+    int32_t fields[11] = {s_dc_ua, cic_mid_code, s_params.gain_ppm, s_params.bias_na,
+                          s_dc_verify, s_voltage_mid, s_params.polarity, CIC_ADC_N};
+
+    HAL_Delay(50);
+    BSP_StartAdcDma(s_adc_buf, CIC_ADC_N);
+    start = BSP_Millis();
+    while (!BSP_AdcDone() && !BSP_AdcError() && BSP_Millis() - start < 50U) { }
+    BSP_StopAdcDma();
+    if (BSP_AdcError() || !BSP_AdcDone()) {
+        cal_end();
+        uart_send("ERR FIT_ADC\r\n");
+        return;
+    }
+    for (i = 0; i < CIC_ADC_N; ++i) {
+        uint16_t sample = s_adc_buf[i];
+        sum += sample;
+        if (sample < low) low = sample;
+        if (sample > high) high = sample;
+    }
+    fields[8] = sum;
+    fields[9] = low;
+    fields[10] = high;
+    uart_fields("FITADC", fields, 11);
+}
+
+static void dc_set(int16_t ua, bool verify, bool sample)
 {
     char line[24];
     char *p = put_str(line, verify ? "CHECK " : "RAW ");
@@ -1322,13 +1351,14 @@ static void dc_set(int16_t ua, bool verify)
     OLED_ShowString(0, 0, "DC CALIBRATION");
     OLED_ShowString(0, 24, line);
     OLED_Refresh();
-    dc_reply();
+    if (sample) dc_sample();
+    else dc_reply();
 }
 
 static void dc_command(const char *args)
 {
     int32_t value, bias;
-    bool verify = strncmp(args, "CHECK ", 6) == 0;
+    bool verify, sample;
     if (strncmp(args, "SAVE ", 5) == 0) {
         Params candidate = s_saved_params;
         args += 5;
@@ -1344,9 +1374,12 @@ static void dc_command(const char *args)
             return;
         }
         apply_fit(value, bias);
-        dc_set(0, true);
+        dc_set(0, true, false);
         return;
     }
+    sample = strncmp(args, "ADC ", 4) == 0;
+    if (sample) args += 4;
+    verify = strncmp(args, "CHECK ", 6) == 0;
     if (verify) args += 6;
     else if (strncmp(args, "RAW ", 4) == 0) args += 4;
     else { uart_send("ERR CMD\r\n"); return; }
@@ -1354,7 +1387,7 @@ static void dc_command(const char *args)
         uart_send("ERR FIT_RANGE\r\n");
         return;
     }
-    dc_set((int16_t)value, verify);
+    dc_set((int16_t)value, verify, sample);
 }
 
 static void cal_reply(void)
@@ -1465,7 +1498,7 @@ static void process_cmd(const char *cmd)
     } else if (strcmp(cmd, "CAL FIT BEGIN") == 0) {
         s_cal_active = true;
         s_cal_dc = true;
-        dc_set(0, true);
+        dc_set(0, true, false);
     } else if (strcmp(cmd, "CAL BEGIN") == 0) {
         s_cal_active = true;
         s_cal_tick = BSP_Millis();

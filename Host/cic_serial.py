@@ -155,16 +155,23 @@ class SerialWorker(Thread):
     def _request(self, command, args):
         if command.startswith('CAL FIT ') or command == 'CAL DC PING':
             self._send(' '.join(map(str, (command, *args))))
-            current, mid, gain, bias, check, base = self._numbers(self._expect('FIT', timeout=3), 6)
+            adc = command.startswith('CAL FIT ADC ')
+            fields = self._numbers(self._expect('FITADC' if adc else 'FIT', timeout=3), 11 if adc else 6)
+            current, mid, gain, bias, check, base = fields[:6]
+            if adc:
+                pol, count, total, low, high = fields[6:]
+                if (pol not in (0, 1) or count != 6144 or not 0 <= low <= high <= 4095 or
+                        not low * count <= total <= high * count):
+                    raise ProtocolError('ADC 采样回读异常，请确认仪器回零')
             if (current not in POINTS or check not in (0, 1) or
                     not 700000 <= gain <= 1300000 or abs(bias) > 30000 or
                     not 1900 <= base <= 2200 or abs(mid - base + bias * 2000 * 4096 / (3300 * gain)) > 0.501 or
                     (command in ('CAL FIT BEGIN', 'CAL FIT SAVE') and (current or not check)) or
                     (command == 'CAL FIT SAVE' and args != (gain, bias)) or
-                    (command in ('CAL FIT RAW', 'CAL FIT CHECK') and
-                     (args != (current,) or check != int(command == 'CAL FIT CHECK')))):
+                    ((adc or command in ('CAL FIT RAW', 'CAL FIT CHECK')) and
+                     (args != (current,) or check != int(command.endswith(' CHECK'))))):
                 raise ProtocolError("直流设定回读异常，已停止心跳，请确认仪器回零")
-            self.emit('DC', command, current, mid, gain, bias, check, base)
+            self.emit('DC', command, *fields)
             return
         if command in ("CAL BEGIN", "CAL PING", "CAL END", "CAL SAVE"):
             self._send(" ".join(map(str, (command, *args))))
